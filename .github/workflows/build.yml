@@ -1,0 +1,26 @@
+
+      - name: Build Dylib
+        working-directory: source
+        run: |
+          make clean
+          make FINALPACKAGE=1
+
+      - name: Collect Dylib
+        working-directory: source
+        run: |
+          mkdir -p ../dist
+
+          find .theos/obj -type f -name '*.dylib' -exec cp {} ../dist/ \;
+
+          echo "Generated Dylib files:"
+          ls -lh ../dist/
+
+          test -n "$(find ../dist -maxdepth 1 -name '*.dylib' -print -quit)"
+
+      - name: Upload Dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: MOSTASH-TURBO-DYLIB
+          path: dist/*.dylib
+          if-no-files-found: error
+          retention-days: 14
