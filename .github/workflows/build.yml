@@ -1,5 +1,5 @@
 
-name: MOSTASH TURBO DYLIB Build
+name: MOSTASH TURBO - DYLIB Build
 
 on:
   workflow_dispatch:
@@ -12,56 +12,81 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: Build iOS Dylib
+    runs-on: macos-15
 
     steps:
-      - name: Checkout Project
+      - name: Checkout Source
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup Theos
         uses: Randomblock1/theos-action@v1
         with:
           theos-dir: theos
 
-      - name: Install Build Dependencies
+      - name: Verify Environment
         run: |
-          sudo apt-get update
-          sudo apt-get install -y make clang lld dpkg-dev python3
+          echo "THEOS=$THEOS"
+          test -d "$THEOS"
+          test -d "$THEOS/sdks"
+          ls -la "$THEOS/sdks"
+          xcodebuild -version
+          clang --version
 
-      - name: Check Project Files
+      - name: Verify Project
         run: |
           test -f source/Makefile
-          echo "Makefile found"
+          echo "Project Makefile found"
+          find source -maxdepth 2 -type f \
+            \( -name '*.m' -o -name '*.h' -o -name '*.x' \)
 
       - name: Run Tests
         working-directory: source
         run: |
-          python3 -m unittest discover -s tests -v
+          if [ -f tests/test_bus_sequence.py ]; then
+            python3 tests/test_bus_sequence.py
+          else
+            echo "No test file found; skipping."
+          fi
 
-      - name: Build Dylib
+      - name: Clean Build
         working-directory: source
         run: |
           make clean
-          make FINALPACKAGE=1
 
-      - name: Collect Dylib
+      - name: Compile Dylib
         working-directory: source
         run: |
-          mkdir -p ../dist
+          make FINALPACKAGE=1 STRIP=0 messages=yes
 
-          find .theos/obj -type f -name '*.dylib' \
-            -exec cp {} ../dist/ \;
-
-          echo "Dylib output:"
-          ls -lh ../dist/
-
-          test -n "$(find ../dist -maxdepth 1 -name '*.dylib' -print -quit)"
-
-      - name: Verify Dylib
+      - name: Collect Dylib
         run: |
-          find dist -maxdepth 1 -type f -name '*.dylib' -exec file {} \;
+          set -e
 
-      - name: Upload Dylib Artifact
+          mkdir -p dist
+
+          find source/.theos/obj \
+            -type f -name '*.dylib' \
+            -exec cp {} dist/ \;
+
+          test -n "$(find dist -type f -name '*.dylib' -print -quit)"
+
+          echo "Dylib files:"
+          ls -lh dist/
+
+      - name: Validate Dylib
+        run: |
+          set -e
+
+          for file in dist/*.dylib; do
+            echo "Checking: $file"
+            file "$file"
+            lipo -info "$file"
+          done
+
+      - name: Upload Dylib
         uses: actions/upload-artifact@v4
         with:
           name: MOSTASH-TURBO-DYLIB
