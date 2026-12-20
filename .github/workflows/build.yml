@@ -1,5 +1,5 @@
 
-name: MOSTASH TURBO - Direct DYLIB
+name: MOSTASH TURBO - Direct DYLIB Build
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Compile SimpleAutoClicker
+    name: Build SimpleAutoClicker.dylib
     runs-on: macos-15
 
     steps:
@@ -26,95 +26,112 @@ jobs:
           brew install make
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Verify Xcode
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
-          xcrun --sdk iphoneos --show-sdk-version
-          make --version
-
-      - name: Install Theos
-        run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-          echo "$HOME/theos/bin" >> "$GITHUB_PATH"
-
-      - name: Connect iOS SDK
+      - name: Locate Actual Project
+        shell: bash
         run: |
           set -e
 
-          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          MAKEFILE="$(find "$GITHUB_WORKSPACE" \
+            -type f -path '*/source/Makefile' \
+            -print -quit)"
 
-          mkdir -p "$HOME/theos/sdks"
+          if [ -z "$MAKEFILE" ]; then
+            echo "ERROR: source/Makefile not found"
+            find "$GITHUB_WORKSPACE" -maxdepth 4 -type f
+            exit 1
+          fi
 
-          ln -s "$SDK_PATH" \
-            "$HOME/theos/sdks/iPhoneOS${SDK_VERSION}.sdk"
+          SOURCE_DIR="$(dirname "$MAKEFILE")"
+          PROJECT_REL="${SOURCE_DIR#"$GITHUB_WORKSPACE"/}"
 
-          ls -la "$HOME/theos/sdks"
+          echo "PROJECT_SOURCE_DIR=$PROJECT_REL" >> "$GITHUB_ENV"
 
-      - name: Verify Project Structure
+          echo "Found: $MAKEFILE"
+          echo "Source directory: $SOURCE_DIR"
+
+          test -f "$SOURCE_DIR/MinimalTweak.x"
+          test -f "$SOURCE_DIR/SimpleAutoClicker.plist"
+
+      - name: Setup Theos
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-dir: theos
+
+      - name: Verify Build Environment
         run: |
-          test -f source/Makefile
-          test -f source/MinimalTweak.x
-          test -f source/SimpleAutoClicker.plist
+          set -e
+          test -d "$THEOS"
+          test -d "$THEOS/sdks"
 
-          grep -q 'TWEAK_NAME = SimpleAutoClicker' source/Makefile
-          grep -q 'ARCHS = arm64' source/Makefile
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          make --version
 
-          echo "Project structure verified."
-
-      - name: Run Project Tests
-        working-directory: source
+      - name: Verify Project Settings
         run: |
+          set -e
+
+          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
+
+          grep -Eq '^[[:space:]]*TWEAK_NAME[[:space:]]*=[[:space:]]*SimpleAutoClicker' Makefile
+          grep -Eq '^[[:space:]]*ARCHS[[:space:]]*=[[:space:]]*arm64' Makefile
+
+          echo "Project settings verified."
+
+      - name: Run Tests
+        run: |
+          set -e
+
+          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
+
           python3 tests/test_bus_sequence.py
 
-      - name: Clean Previous Build
-        working-directory: source
+      - name: Clean Build
         run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
           make clean
 
       - name: Compile Dylib
-        working-directory: source
-        run: |
-          make all FINALPACKAGE=1
-
-      - name: Extract Dylib
         run: |
           set -e
 
-          mkdir -p dist
+          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
 
-          DYLIB="$(find source/.theos \
+          make FINALPACKAGE=1
+
+      - name: Collect Compiled Dylib
+        run: |
+          set -e
+
+          SOURCE="$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+
+          DYLIB="$(find "$SOURCE/.theos" \
             -type f \
             -name 'SimpleAutoClicker.dylib' \
             -print -quit)"
 
           if [ -z "$DYLIB" ]; then
-            echo "ERROR: SimpleAutoClicker.dylib not found."
-            find source/.theos -type f
+            echo "ERROR: Compiled Dylib not found."
+            find "$SOURCE/.theos" -type f
             exit 1
           fi
 
-          cp "$DYLIB" dist/SimpleAutoClicker.dylib
+          cp "$DYLIB" \
+            "$GITHUB_WORKSPACE/dist/SimpleAutoClicker.dylib"
 
-          echo "Dylib extracted successfully."
-          ls -lh dist/
+          ls -lh "$GITHUB_WORKSPACE/dist/"
 
-      - name: Validate Architecture
+      - name: Validate Dylib
         run: |
           set -e
 
           file dist/SimpleAutoClicker.dylib
-
           lipo -info dist/SimpleAutoClicker.dylib
 
           lipo -info dist/SimpleAutoClicker.dylib | grep -q arm64
 
-          echo "ARM64 validation passed."
-
-      - name: Upload Direct Dylib
+      - name: Upload Dylib Only
         uses: actions/upload-artifact@v4
         with:
           name: SimpleAutoClicker-DYLIB
