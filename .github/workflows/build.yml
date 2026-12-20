@@ -1,0 +1,70 @@
+
+name: MOSTASH TURBO DYLIB Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v4
+
+      - name: Setup Theos
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-dir: theos
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make clang lld dpkg-dev python3
+
+      - name: Check Project Files
+        run: |
+          test -f source/Makefile
+          echo "Makefile found"
+
+      - name: Run Tests
+        working-directory: source
+        run: |
+          python3 -m unittest discover -s tests -v
+
+      - name: Build Dylib
+        working-directory: source
+        run: |
+          make clean
+          make FINALPACKAGE=1
+
+      - name: Collect Dylib
+        working-directory: source
+        run: |
+          mkdir -p ../dist
+
+          find .theos/obj -type f -name '*.dylib' \
+            -exec cp {} ../dist/ \;
+
+          echo "Dylib output:"
+          ls -lh ../dist/
+
+          test -n "$(find ../dist -maxdepth 1 -name '*.dylib' -print -quit)"
+
+      - name: Verify Dylib
+        run: |
+          find dist -maxdepth 1 -type f -name '*.dylib' -exec file {} \;
+
+      - name: Upload Dylib Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MOSTASH-TURBO-DYLIB
+          path: dist/*.dylib
+          if-no-files-found: error
+          retention-days: 14
