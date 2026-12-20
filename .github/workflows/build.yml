@@ -1,30 +1,64 @@
-- name: Extract and build dylib
-        env:
-          THEOS: /opt/theos
+name: Build Dylib
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      THEOS: ${{ runner.temp }}/theos
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Theos
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+
+      - name: Extract and build dylib
         run: |
           set -euo pipefail
 
-          ZIP_PATH="$(find . -maxdepth 3 -name 'MOSTASH_TURBO_ADAPTIVE_STABILITY.zip' -print -quit)"
-          test -n "$ZIP_PATH"
+          ZIP_PATH="$(find . -maxdepth 4 -name 'MOSTASH_TURBO_ADAPTIVE_STABILITY.zip' -print -quit)"
+          if [ -z "$ZIP_PATH" ]; then
+            echo "ERROR: MOSTASH_TURBO_ADAPTIVE_STABILITY.zip not found"
+            exit 1
+          fi
 
-          rm -rf /tmp/mostash_build
-          mkdir -p /tmp/mostash_build
-          unzip -q -o "$ZIP_PATH" -d /tmp/mostash_build
-          rm -rf /tmp/mostash_build/__MACOSX
+          BUILD_DIR="${{ runner.temp }}/mostash_build"
+          rm -rf "$BUILD_DIR"
+          mkdir -p "$BUILD_DIR"
+          unzip -q -o "$ZIP_PATH" -d "$BUILD_DIR"
+          rm -rf "$BUILD_DIR/__MACOSX"
 
-          MAKEFILE_PATH="$(find /tmp/mostash_build -path '*/source/Makefile' -print -quit)"
+          MAKEFILE_PATH="$(find "$BUILD_DIR" -path '*/source/Makefile' -print -quit)"
           if [ -z "$MAKEFILE_PATH" ]; then
             echo "ERROR: source/Makefile not found"
-            find /tmp/mostash_build -maxdepth 4
+            find "$BUILD_DIR" -maxdepth 4
             exit 1
           fi
 
           SRC_DIR="$(dirname "$MAKEFILE_PATH")"
+          echo "Building in: $SRC_DIR"
           cd "$SRC_DIR"
 
           make clean || true
           make package FINALPACKAGE=1
 
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          find . -name '*.dylib' -exec cp {} "$GITHUB_WORKSPACE/out/" \;
-          ls -la "$GITHUB_WORKSPACE/out"
+          OUT_DIR="${{ github.workspace }}/out"
+          mkdir -p "$OUT_DIR"
+          find "$BUILD_DIR" -name '*.dylib' -exec cp -f {} "$OUT_DIR/" \;
+          ls -la "$OUT_DIR"
+
+      - name: Upload dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mostash-dylib
+          path: out/*.dylib
+          if-no-files-found: error
