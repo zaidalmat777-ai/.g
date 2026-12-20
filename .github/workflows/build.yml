@@ -1,5 +1,5 @@
 
-name: MOSTASH TURBO - DYLIB Build
+name: MOSTASH TURBO - Direct DYLIB
 
 on:
   workflow_dispatch:
@@ -12,46 +12,65 @@ permissions:
 
 jobs:
   build:
-    name: Build iOS Dylib
+    name: Compile SimpleAutoClicker
     runs-on: macos-15
 
     steps:
-      - name: Checkout Source
+      - name: Checkout Project
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Setup Theos
-        uses: Randomblock1/theos-action@v1
-        with:
-          theos-dir: theos
-
-      - name: Verify Environment
+      - name: Install GNU Make
         run: |
-          echo "THEOS=$THEOS"
-          test -d "$THEOS"
-          test -d "$THEOS/sdks"
-          ls -la "$THEOS/sdks"
-          xcodebuild -version
-          clang --version
+          brew install make
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Verify Project
+      - name: Verify Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
+          make --version
+
+      - name: Install Theos
+        run: |
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          echo "$HOME/theos/bin" >> "$GITHUB_PATH"
+
+      - name: Connect iOS SDK
+        run: |
+          set -e
+
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+
+          mkdir -p "$HOME/theos/sdks"
+
+          ln -s "$SDK_PATH" \
+            "$HOME/theos/sdks/iPhoneOS${SDK_VERSION}.sdk"
+
+          ls -la "$HOME/theos/sdks"
+
+      - name: Verify Project Structure
         run: |
           test -f source/Makefile
-          echo "Project Makefile found"
-          find source -maxdepth 2 -type f \
-            \( -name '*.m' -o -name '*.h' -o -name '*.x' \)
+          test -f source/MinimalTweak.x
+          test -f source/SimpleAutoClicker.plist
 
-      - name: Run Tests
+          grep -q 'TWEAK_NAME = SimpleAutoClicker' source/Makefile
+          grep -q 'ARCHS = arm64' source/Makefile
+
+          echo "Project structure verified."
+
+      - name: Run Project Tests
         working-directory: source
         run: |
-          if [ -f tests/test_bus_sequence.py ]; then
-            python3 tests/test_bus_sequence.py
-          else
-            echo "No test file found; skipping."
-          fi
+          python3 tests/test_bus_sequence.py
 
-      - name: Clean Build
+      - name: Clean Previous Build
         working-directory: source
         run: |
           make clean
@@ -59,37 +78,46 @@ jobs:
       - name: Compile Dylib
         working-directory: source
         run: |
-          make FINALPACKAGE=1 STRIP=0 messages=yes
+          make all FINALPACKAGE=1
 
-      - name: Collect Dylib
+      - name: Extract Dylib
         run: |
           set -e
 
           mkdir -p dist
 
-          find source/.theos/obj \
-            -type f -name '*.dylib' \
-            -exec cp {} dist/ \;
+          DYLIB="$(find source/.theos \
+            -type f \
+            -name 'SimpleAutoClicker.dylib' \
+            -print -quit)"
 
-          test -n "$(find dist -type f -name '*.dylib' -print -quit)"
+          if [ -z "$DYLIB" ]; then
+            echo "ERROR: SimpleAutoClicker.dylib not found."
+            find source/.theos -type f
+            exit 1
+          fi
 
-          echo "Dylib files:"
+          cp "$DYLIB" dist/SimpleAutoClicker.dylib
+
+          echo "Dylib extracted successfully."
           ls -lh dist/
 
-      - name: Validate Dylib
+      - name: Validate Architecture
         run: |
           set -e
 
-          for file in dist/*.dylib; do
-            echo "Checking: $file"
-            file "$file"
-            lipo -info "$file"
-          done
+          file dist/SimpleAutoClicker.dylib
 
-      - name: Upload Dylib
+          lipo -info dist/SimpleAutoClicker.dylib
+
+          lipo -info dist/SimpleAutoClicker.dylib | grep -q arm64
+
+          echo "ARM64 validation passed."
+
+      - name: Upload Direct Dylib
         uses: actions/upload-artifact@v4
         with:
-          name: MOSTASH-TURBO-DYLIB
-          path: dist/*.dylib
+          name: SimpleAutoClicker-DYLIB
+          path: dist/SimpleAutoClicker.dylib
           if-no-files-found: error
           retention-days: 14
