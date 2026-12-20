@@ -8,8 +8,6 @@ on:
 jobs:
   build:
     runs-on: macos-latest
-    env:
-      THEOS: ${{ runner.temp }}/theos
 
     steps:
       - name: Checkout repository
@@ -18,8 +16,10 @@ jobs:
       - name: Setup Theos
         run: |
           set -euo pipefail
-          git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
-          echo "$THEOS/bin" >> "$GITHUB_PATH"
+          THEOS_DIR="${RUNNER_TEMP:-/tmp}/theos"
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS_DIR"
+          echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
+          echo "$THEOS_DIR/bin" >> "$GITHUB_PATH"
 
       - name: Extract and build dylib
         run: |
@@ -31,7 +31,7 @@ jobs:
             exit 1
           fi
 
-          BUILD_DIR="${{ runner.temp }}/mostash_build"
+          BUILD_DIR="${RUNNER_TEMP:-/tmp}/mostash_build"
           rm -rf "$BUILD_DIR"
           mkdir -p "$BUILD_DIR"
           unzip -q -o "$ZIP_PATH" -d "$BUILD_DIR"
@@ -51,7 +51,7 @@ jobs:
           make clean || true
           make package FINALPACKAGE=1
 
-          OUT_DIR="${{ github.workspace }}/out"
+          OUT_DIR="${GITHUB_WORKSPACE}/out"
           mkdir -p "$OUT_DIR"
           find "$BUILD_DIR" -name '*.dylib' -exec cp -f {} "$OUT_DIR/" \;
           ls -la "$OUT_DIR"
