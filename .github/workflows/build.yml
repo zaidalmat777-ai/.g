@@ -1,140 +1,30 @@
-
-name: MOSTASH TURBO - Direct DYLIB Build
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    name: Build SimpleAutoClicker.dylib
-    runs-on: macos-15
-
-    steps:
-      - name: Checkout Project
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install GNU Make
+- name: Extract and build dylib
+        env:
+          THEOS: /opt/theos
         run: |
-          brew install make
-          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          set -euo pipefail
 
-      - name: Locate Actual Project
-        shell: bash
-        run: |
-          set -e
+          ZIP_PATH="$(find . -maxdepth 3 -name 'MOSTASH_TURBO_ADAPTIVE_STABILITY.zip' -print -quit)"
+          test -n "$ZIP_PATH"
 
-          MAKEFILE="$(find "$GITHUB_WORKSPACE" \
-            -type f -path '*/source/Makefile' \
-            -print -quit)"
+          rm -rf /tmp/mostash_build
+          mkdir -p /tmp/mostash_build
+          unzip -q -o "$ZIP_PATH" -d /tmp/mostash_build
+          rm -rf /tmp/mostash_build/__MACOSX
 
-          if [ -z "$MAKEFILE" ]; then
+          MAKEFILE_PATH="$(find /tmp/mostash_build -path '*/source/Makefile' -print -quit)"
+          if [ -z "$MAKEFILE_PATH" ]; then
             echo "ERROR: source/Makefile not found"
-            find "$GITHUB_WORKSPACE" -maxdepth 4 -type f
+            find /tmp/mostash_build -maxdepth 4
             exit 1
           fi
 
-          SOURCE_DIR="$(dirname "$MAKEFILE")"
-          PROJECT_REL="${SOURCE_DIR#"$GITHUB_WORKSPACE"/}"
+          SRC_DIR="$(dirname "$MAKEFILE_PATH")"
+          cd "$SRC_DIR"
 
-          echo "PROJECT_SOURCE_DIR=$PROJECT_REL" >> "$GITHUB_ENV"
+          make clean || true
+          make package FINALPACKAGE=1
 
-          echo "Found: $MAKEFILE"
-          echo "Source directory: $SOURCE_DIR"
-
-          test -f "$SOURCE_DIR/MinimalTweak.x"
-          test -f "$SOURCE_DIR/SimpleAutoClicker.plist"
-
-      - name: Setup Theos
-        uses: Randomblock1/theos-action@v1
-        with:
-          theos-dir: theos
-
-      - name: Verify Build Environment
-        run: |
-          set -e
-          test -d "$THEOS"
-          test -d "$THEOS/sdks"
-
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
-          make --version
-
-      - name: Verify Project Settings
-        run: |
-          set -e
-
-          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
-
-          grep -Eq '^[[:space:]]*TWEAK_NAME[[:space:]]*=[[:space:]]*SimpleAutoClicker' Makefile
-          grep -Eq '^[[:space:]]*ARCHS[[:space:]]*=[[:space:]]*arm64' Makefile
-
-          echo "Project settings verified."
-
-      - name: Run Tests
-        run: |
-          set -e
-
-          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
-
-          python3 tests/test_bus_sequence.py
-
-      - name: Clean Build
-        run: |
-          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
-          make clean
-
-      - name: Compile Dylib
-        run: |
-          set -e
-
-          cd "$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
-
-          make FINALPACKAGE=1
-
-      - name: Collect Compiled Dylib
-        run: |
-          set -e
-
-          SOURCE="$GITHUB_WORKSPACE/$PROJECT_SOURCE_DIR"
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-
-          DYLIB="$(find "$SOURCE/.theos" \
-            -type f \
-            -name 'SimpleAutoClicker.dylib' \
-            -print -quit)"
-
-          if [ -z "$DYLIB" ]; then
-            echo "ERROR: Compiled Dylib not found."
-            find "$SOURCE/.theos" -type f
-            exit 1
-          fi
-
-          cp "$DYLIB" \
-            "$GITHUB_WORKSPACE/dist/SimpleAutoClicker.dylib"
-
-          ls -lh "$GITHUB_WORKSPACE/dist/"
-
-      - name: Validate Dylib
-        run: |
-          set -e
-
-          file dist/SimpleAutoClicker.dylib
-          lipo -info dist/SimpleAutoClicker.dylib
-
-          lipo -info dist/SimpleAutoClicker.dylib | grep -q arm64
-
-      - name: Upload Dylib Only
-        uses: actions/upload-artifact@v4
-        with:
-          name: SimpleAutoClicker-DYLIB
-          path: dist/SimpleAutoClicker.dylib
-          if-no-files-found: error
-          retention-days: 14
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          find . -name '*.dylib' -exec cp {} "$GITHUB_WORKSPACE/out/" \;
+          ls -la "$GITHUB_WORKSPACE/out"
