@@ -11,7 +11,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Theos
         run: |
@@ -46,10 +46,14 @@ jobs:
 
           SRC_DIR="$(dirname "$MAKEFILE_PATH")"
           echo "Building in: $SRC_DIR"
+          echo "THEOS=${THEOS:-unset}"
+          ls -la "${THEOS:-/nonexistent}/sdks" 2>/dev/null || true
+
           cd "$SRC_DIR"
+          cat Makefile || true
 
           make clean || true
-          make package FINALPACKAGE=1
+          make -j$(sysctl -n hw.ncpu) package FINALPACKAGE=1
 
           OUT_DIR="${GITHUB_WORKSPACE}/out"
           mkdir -p "$OUT_DIR"
